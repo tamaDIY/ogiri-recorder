@@ -8,7 +8,7 @@
 <style>
 :root{
   --ink:#14172e; --ink-2:#1d2145; --ink-3:#2b3060; --line:#3a4080;
-  --board:#f3f5fa; --marker:#10122a;
+  --card:#222750; --marker:#10122a;
   --zabuton:#6b46c1; --zabuton-d:#4c2f94; --zabuton-l:#8a69dd;
   --gold:#f4b942; --gold-d:#c88f12;
   --rec:#ff4d5e; --ok:#3ccf91; --muted:#9aa0c8; --text:#eef0ff;
@@ -94,24 +94,27 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px soli
 
 .flip{
   grid-area:flip;min-height:0;display:flex;flex-direction:column;
-  background:var(--board);color:var(--marker);border-radius:12px;
+  background:var(--card);color:#fff;border-radius:12px;border:2px solid var(--line);
   box-shadow:0 7px 0 var(--zabuton-d);padding:12px 14px 14px;
 }
 .flip-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px}
-.pill{background:var(--marker);color:#fff;font-weight:800;font-size:14px;padding:3px 12px;border-radius:99px;white-space:nowrap}
+.pill{background:var(--gold);color:var(--ink);font-weight:800;font-size:14px;padding:3px 12px;border-radius:99px;white-space:nowrap}
 .dots{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
-.dots b{width:10px;height:10px;border-radius:50%;border:2px solid #9aa0c8;background:transparent}
-.dots b.done{background:var(--zabuton);border-color:var(--zabuton)}
-.dots b.now{border-color:var(--marker);background:var(--gold)}
+.dots b{width:10px;height:10px;border-radius:50%;border:2px solid #6f76ab;background:transparent}
+.dots b.done{background:var(--zabuton-l);border-color:var(--zabuton-l)}
+.dots b.now{border-color:#fff;background:var(--gold)}
 .flip-body{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:8px 2px}
+.flip-body.list{align-items:flex-start;overflow-y:auto;overscroll-behavior:contain;padding:6px 0}
 .flip-text{
-  width:100%;text-align:center;font-weight:900;line-height:1.28;
-  word-break:auto-phrase;overflow-wrap:anywhere;text-wrap:balance;color:var(--marker);
+  width:100%;text-align:center;font-weight:900;line-height:1.28;white-space:pre-line;
+  word-break:auto-phrase;overflow-wrap:anywhere;text-wrap:balance;color:#fff;
 }
-.flip-text .avg{font-size:1.15em}
-.flip-text .avg b{font-size:1.5em;color:var(--zabuton-d)}
-.flip-text .lbl{font-size:.45em;font-weight:800;color:#555a85;margin-top:.9em}
-.flip-text .best{font-size:.8em}
+.reslist{list-style:none;margin:0;padding:0;text-align:left;font-size:16px;font-weight:700;line-height:1.35;white-space:normal}
+.reslist li{display:grid;grid-template-columns:30px 1fr 38px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.reslist .n{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#fff;color:var(--ink);font-size:14px;font-weight:900}
+.reslist .t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.reslist .s{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--gold);color:var(--ink);font-size:20px;font-weight:900}
+.reslist .s.none{background:transparent;color:var(--muted);border:2px dashed var(--line)}
 
 .controls{grid-area:controls;display:grid;gap:10px}
 .scores{display:grid;grid-template-columns:repeat(var(--n,6),1fr);gap:8px}
@@ -480,10 +483,15 @@ async function refreshDevices() {
     if (cur && devs.some(d => d.deviceId === cur)) sel.value = cur;
   } catch (e) { console.warn(e); }
 }
+function insecureText() {
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost')
+    return 'このページはダウンロードしたファイルとして開かれているため、マイクを使えません。アドレスが https:// で始まるページ（GitHub Pagesなど）で開いてください。';
+  return 'このブラウザではマイクを使えません。最新のChromeで開いてください。';
+}
 async function useMic(deviceId) {
   const msg = $('#micMsg'); setMsg(msg, '');
   if (!navigator.mediaDevices?.getUserMedia) {
-    setMsg(msg, 'このブラウザではマイクを使えません。ChromeでHTTPSのページ（https://〜）を開いてください。', 'err'); return;
+    setMsg(msg, insecureText(), 'err'); alertBar(insecureText()); return;
   }
   try {
     await openStream(deviceId);
@@ -616,7 +624,9 @@ function buildScoreButtons() {
     const b = document.createElement('button');
     b.className = 'zb'; b.type = 'button'; b.dataset.v = v; b.textContent = v;
     b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', v + '点');
-    b.addEventListener('click', () => setScore(v));
+    // 押した瞬間(pointerdown)を記録する。キーボード操作(detail===0)だけclickで拾う
+    b.addEventListener('pointerdown', e => { if (e.button > 0) return; setScore(v); });
+    b.addEventListener('click', e => { if (e.detail === 0) setScore(v); });
     row.appendChild(b);
   }
 }
@@ -637,8 +647,9 @@ function logStep(st, back) {
 }
 function setScore(v) {
   const a = curAnswer(); if (!a) return;
+  const prev = S.scores[a.id] ?? null;
   S.scores[a.id] = v;
-  logEvent('score', { id: a.id, value: v });
+  logEvent('score', { id: a.id, value: v, prev });   // 同じ値の連打・押し直しも全て記録
   render();
 }
 function nav(dir) {
@@ -668,20 +679,13 @@ function twice(btn, armedText, action) {
   btn._armed = true; btn._orig = btn.textContent; btn.textContent = armedText;
   btn._t = setTimeout(() => { btn._armed = false; btn.textContent = btn._orig; }, 3000);
 }
-function stats() {
-  const vals = S.ep.answers.map(a => S.scores[a.id]).filter(v => typeof v === 'number');
-  const avg = vals.length ? vals.reduce((x, y) => x + y, 0) / vals.length : null;
-  const max = vals.length ? Math.max(...vals) : null;
-  const bestIds = max == null ? [] : S.ep.answers.filter(a => S.scores[a.id] === max).map(a => a.id);
-  return { answered: vals.length, average: avg == null ? null : r2(avg), best_score: max, best_ids: bestIds };
-}
-
 /* ================= 描画 ================= */
 let fitRAF = 0;
 function fitSoon() { cancelAnimationFrame(fitRAF); fitRAF = requestAnimationFrame(fitText); }
 function fitText() {
   const body = $('#flipBody'), el = $('#flipText');
   if (!body || body.offsetParent === null) return;
+  if (body.classList.contains('list')) { el.style.fontSize = ''; return; }
   const cs = getComputedStyle(body);
   const availH = body.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
   let lo = 16, hi = 120, best = 16;
@@ -693,16 +697,16 @@ function fitText() {
 }
 function renderResult(el) {
   el.textContent = '';
-  const st = stats();
-  const avg = document.createElement('div'); avg.className = 'avg';
-  avg.append('平均 '); const b = document.createElement('b'); b.textContent = st.average == null ? '-' : st.average.toFixed(1); avg.append(b, ' 点');
-  el.appendChild(avg);
-  if (st.best_ids.length) {
-    const l = document.createElement('div'); l.className = 'lbl'; l.textContent = `最高点 ${st.best_score}点`;
-    const t = document.createElement('div'); t.className = 'best';
-    t.textContent = S.ep.answers.filter(a => st.best_ids.includes(a.id)).map(a => a.text).join(' ／ ');
-    el.append(l, t);
-  }
+  const ol = document.createElement('ol'); ol.className = 'reslist';
+  S.ep.answers.forEach(a => {
+    const li = document.createElement('li');
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = a.id;
+    const t = document.createElement('span'); t.className = 't'; t.textContent = a.text.replace(/\s*\n\s*/g, ' ');
+    const v = S.scores[a.id];
+    const s = document.createElement('span'); s.className = 's' + (typeof v === 'number' ? '' : ' none'); s.textContent = typeof v === 'number' ? v : '–';
+    li.append(n, t, s); ol.appendChild(li);
+  });
+  el.appendChild(ol);
 }
 function render() {
   const n = S.ep.answers.length, c = cur(), stage = c.k;
@@ -714,6 +718,7 @@ function render() {
   else if (stage === 'answer') ft.textContent = S.ep.answers[c.i].text;
   else renderResult(ft);
 
+  $('#flipBody').classList.toggle('list', stage === 'result');
   const isAns = stage === 'answer';
   $('#scoreRow').hidden = !isAns; $('#comment').hidden = !isAns;
   const next = $('#btnNext'), prev = $('#btnPrev');
@@ -782,7 +787,7 @@ function makeOutputs(sess, blobs) {
   const rec = {
     schema_version: 1,
     app: APP_ID,
-    format_notes: 't は音声ファイルの先頭からの秒数。ng_start〜ng_end の区間は動画では使わない。show_* の back:true は「前へ」戻った操作。show_topic の before は、そのお題画面の次に出す回答のid。',
+    format_notes: 't は音声ファイルの先頭からの秒数。ng_start〜ng_end の区間は動画では使わない。show_* の back:true は「前へ」戻った操作。show_topic の before は、そのお題画面の次に出す回答のid。score は押すたびに1件記録（同じ値の連打・押し直しも含む。prev は直前の値）。最終得点は scores。',
     settings: { repeat_topic: sess.repeatTopic !== false },
     episode: sess.episode,
     topic: sess.topic,
@@ -808,7 +813,7 @@ function showFinish(out) {
   S.out = out;
   const r = out.rec;
   $('#fnTitle').textContent = `第${r.episode}回 収録完了`;
-  $('#fnMeta').textContent = `${mmss(r.audio.duration_sec)} ／ 平均 ${r.stats.average == null ? '-' : r.stats.average.toFixed(1)} 点 ／ 音声 ${(out.audioBlob.size / 1048576).toFixed(1)}MB` + (r.recovered ? ' ／ 中断データを復元' : '');
+  $('#fnMeta').textContent = `${mmss(r.audio.duration_sec)} ／ 音声 ${(out.audioBlob.size / 1048576).toFixed(1)}MB` + (r.recovered ? ' ／ 中断データを復元' : '');
   if (S.audioURL) URL.revokeObjectURL(S.audioURL);
   S.audioURL = URL.createObjectURL(out.audioBlob);
   $('#fnAudio').src = S.audioURL;
@@ -934,6 +939,7 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if
 window.__ogiri = { S, normalizeEpisode, extractJson, makeOutputs };
 
 try { if (localStorage.getItem('ogiri.repeatTopic') === '0') $('#repeatTopic').checked = false; } catch (_) {}
+if (!navigator.mediaDevices?.getUserMedia) setMsg($('#micMsg'), insecureText(), 'err');
 updateStart();
 checkResume();
 })();
