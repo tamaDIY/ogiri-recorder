@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14172e">
+<title>大喜利エディタ</title>
+<style>
+:root{
+  --ink:#14172e; --ink-2:#1d2145; --ink-3:#2b3060; --line:#3a4080;
+  --zabuton:#6b46c1; --zabuton-d:#4c2f94; --zabuton-l:#8a69dd;
+  --gold:#f4b942; --rec:#ff4d5e; --ok:#3ccf91; --muted:#9aa0c8; --text:#eef0ff;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%}
+body{
+  background:var(--ink);color:var(--text);
+  font:16px/1.6 "Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;
+  -webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-text-size-adjust:100%;
+}
+button{font:inherit;color:inherit}
+.wrap{max-width:720px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 14px calc(36px + env(safe-area-inset-bottom))}
+h1{font-size:26px;font-weight:900;margin:0 0 4px}
+.lead{color:var(--muted);margin:0 0 16px}
+.help{color:var(--muted);font-size:14px;margin:6px 0}
+.msg{margin:8px 0 0;font-size:14px;color:var(--muted);word-break:break-word}
+.msg.ok{color:var(--ok)} .msg.err{color:var(--rec)}
+.btn{
+  min-height:48px;padding:0 14px;border-radius:12px;border:2px solid var(--line);background:var(--ink-3);
+  font-weight:800;font-size:16px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  text-decoration:none;color:var(--text);
+}
+.btn.primary{background:var(--zabuton);border-color:var(--zabuton-l);color:#fff}
+.btn.ghost{background:transparent}
+.btn.big{width:100%;min-height:58px;font-size:18px}
+.btn.sm{min-height:40px;padding:0 10px;font-size:14px;border-radius:10px}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.step{padding:16px 0;border-top:2px solid var(--line)}
+.step h2{font-size:17px;margin:0 0 8px;font-weight:800}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.file-ok{color:var(--ok)}
+.file-no{color:var(--muted)}
+
+/* ---- 編集画面 ---- */
+.sticky{position:sticky;top:0;z-index:10;background:var(--ink);padding:calc(8px + env(safe-area-inset-top)) 14px 8px;border-bottom:2px solid var(--line)}
+.sticky-in{max-width:720px;margin:0 auto}
+#stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden;border-radius:8px}
+#cardFrame{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;transform-origin:0 0;pointer-events:none;background:#000}
+#fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px;background:#1B1F3B;color:#fff;font-weight:800;font-size:14px}
+#ngTint{position:absolute;inset:0;background:rgba(255,77,94,.35);border:3px solid var(--rec);display:flex;align-items:flex-start;justify-content:flex-start;padding:6px 10px;font-weight:900;color:#fff;font-size:14px}
+.clockrow{display:flex;align-items:baseline;justify-content:space-between;margin:6px 2px 2px}
+#tNow{font-size:24px;font-weight:900;font-variant-numeric:tabular-nums}
+.clockrow>span:first-child{white-space:nowrap}
+#btnPrevToggle{white-space:nowrap;font-size:13px;padding:0 8px}
+.opts{flex-wrap:nowrap}
+@media (max-width:400px){#info{display:none}}
+#tTotal,#info{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.transport{display:grid;grid-template-columns:1fr 1fr 1.6fr 1fr 1fr;gap:6px}
+.transport .btn{min-height:46px;padding:0}
+#btnPlay{font-size:22px}
+.opts{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px}
+.chk input{width:22px;height:22px;accent-color:var(--zabuton-l)}
+#tlWrap{position:relative;margin-top:4px}
+#tl{display:block;width:100%;height:150px;border-radius:8px;background:var(--ink-2);touch-action:none}
+.opts .zoom{margin-left:auto;display:flex;gap:4px;align-items:center}
+.opts .zoom .btn{width:40px;padding:0;font-size:18px}
+#zLabel{font-size:12px;color:var(--muted);min-width:38px;text-align:center}
+.rbox{display:flex;align-items:center;gap:8px}
+.sticky.compact #stage{display:none}
+.ngbar{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:8px}
+#btnNG{min-height:56px;font-size:18px;border-color:var(--rec);color:var(--rec);background:transparent}
+#btnNG.on{background:var(--rec);color:#fff}
+
+.body{max-width:720px;margin:0 auto;padding:12px 14px calc(36px + env(safe-area-inset-bottom))}
+#summary{padding:10px 12px;border-left:4px solid var(--zabuton-l);background:var(--ink-2);border-radius:0 10px 10px 0;font-size:14px;margin-bottom:12px}
+#ngList{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:10px}
+#ngList li{border:2px solid var(--line);border-radius:12px;padding:10px;background:var(--ink-2)}
+#ngList .head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
+#ngList .times{font-weight:800;font-variant-numeric:tabular-nums;cursor:pointer;font-size:15px}
+#ngList .dur{color:var(--muted);font-size:12px;font-weight:400}
+#ngList .acts{display:flex;gap:6px}
+#ngList .edges{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#ngList .edge{display:flex;align-items:center;gap:4px}
+#ngList .edge b{font-size:13px;width:2.2em;flex:none}
+#ngList .edge .btn{flex:1;padding:0 2px;min-width:0}
+.empty{color:var(--muted);text-align:center;padding:16px 0;font-size:14px}
+.actions{display:grid;gap:10px}
+#toast{
+  position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  background:rgba(0,0,0,.85);color:#fff;padding:10px 16px;border-radius:99px;font-weight:700;
+  opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw;text-align:center;
+}
+#toast.on{opacity:1}
+@media (orientation:landscape) and (max-height:540px){ .sticky{position:static} }
+</style>
+</head>
+<body>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<!-- ============ ① 読み込み ============ -->
+<main id="load">
+  <div class="wrap">
+    <h1>大喜利エディタ</h1>
+    <p class="lead">収録したあとで、カットする区間（NG）をスマホで設定します。</p>
+
+    <section id="recent" class="step" hidden>
+      <h2>この端末の直近の収録</h2>
+      <p id="recentMsg" class="help"></p>
+      <button id="btnRecent" class="btn primary big">この収録を開く</button>
+    </section>
+
+    <section class="step">
+      <h2>ファイルを選ぶ</h2>
+      <p class="help">「recording.json」と、録音ファイル（.webm など）の<b>2つ</b>を選びます。まとめて選べます。</p>
+      <button id="btnPick" class="btn primary big">ファイルを選ぶ</button>
+      <input id="fileIn" type="file" multiple accept=".json,application/json,audio/*,.webm,.m4a,.ogg,.mp4,.wav" hidden>
+      <p id="fJson" class="msg file-no">recording.json：未選択</p>
+      <p id="fAudio" class="msg file-no">録音ファイル：未選択</p>
+      <p id="loadMsg" class="msg"></p>
+    </section>
+  </div>
+</main>
+
+<!-- ============ ② 編集 ============ -->
+<main id="edit" hidden>
+  <div class="sticky"><div class="sticky-in">
+    <div id="stage">
+      <iframe id="cardFrame" src="cards/card.html" title="動画プレビュー" tabindex="-1"></iframe>
+      <div id="fallback" hidden></div>
+      <div id="ngTint" hidden>NG（動画ではカット）</div>
+    </div>
+    <div class="clockrow"><span><b id="tNow">0:00.0</b> <span id="tTotal"></span></span><span class="rbox"><span id="info"></span><button class="btn sm" id="btnPrevToggle" aria-expanded="true">プレビュー ▾</button></span></div>
+    <div class="transport">
+      <button class="btn" id="bBack5" aria-label="5秒戻る">−5s</button>
+      <button class="btn" id="bBack1" aria-label="1秒戻る">−1s</button>
+      <button class="btn primary" id="btnPlay" aria-label="再生">▶</button>
+      <button class="btn" id="bFwd1" aria-label="1秒進む">+1s</button>
+      <button class="btn" id="bFwd5" aria-label="5秒進む">+5s</button>
+    </div>
+    <div class="opts">
+      <button class="btn sm" id="btnSpeed">1×</button>
+      <label class="chk"><input type="checkbox" id="chkSkip"> NGを飛ばす</label>
+      <span class="zoom"><button class="btn sm" id="zOut" aria-label="縮小">−</button><span id="zLabel"></span><button class="btn sm" id="zIn" aria-label="拡大">＋</button></span>
+    </div>
+    <div id="tlWrap"><canvas id="tl"></canvas></div>
+    <div class="ngbar">
+      <button class="btn" id="btnNG">NG開始</button>
+      <button class="btn ghost" id="btnNGcancel" hidden>取消</button>
+    </div>
+  </div></div>
+
+  <div class="body">
+    <div id="summary"></div>
+    <ul id="ngList"></ul>
+    <div class="actions">
+      <button class="btn primary big" id="btnSave">保存する（recording.json）</button>
+      <button class="btn" id="btnShare">共有する（Drive・LINEなど）</button>
+      <button class="btn ghost" id="btnClear">NGをすべて消す</button>
+      <button class="btn ghost" id="btnBack">ファイルを選び直す</button>
+    </div>
+    <p class="help">リストの「−」「＋」は0.1秒ずつ、「今」は再生位置に合わせます。保存した recording.json を、元のファイルに上書きして PC の build.py に渡します。元のNG区間は、ファイル内の edit.ng_before に残ります。</p>
+  </div>
+</main>
+
+<script>
+(() => {
+'use strict';
+const APP = 'ogiri-editor/0.1';
+const $ = (s, r = document) => r.querySelector(s);
+const pad = (n, w = 2) => String(n).padStart(w, '0');
+const r3 = x => Math.round(x * 1000) / 1000;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const fmt = (t, d = 1) => { t = Math.max(0, t); const m = Math.floor(t / 60); return m + ':' + (t - m * 60).toFixed(d).padStart(d ? d + 3 : 2, '0'); };
+
+let toastT;
+function toast(msg) { const el = $('#toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
+function show(id) { $('#load').hidden = id !== 'load'; $('#edit').hidden = id !== 'edit'; window.scrollTo(0, 0); }
+function setMsg(el, text, kind) { el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); }
+
+/* ================= 状態 ================= */
+const E = {
+  rec: null, audioBlob: null, audioName: '', fromSession: false,
+  buffer: null, peaks: null, dur: 0,
+  cps: [], presses: [], tStart: 0, tEnd: 0, origNG: [],
+  ng: [], pending: null, dirty: false,
+  span: 30, skip: false, rate: 1, draftKey: '',
+};
+const P = { ctx: null, src: null, startedAt: 0, offset: 0, playing: false, stopAt: null };
+const SPANS = [8, 20, 45, 120, 360, 0];            // 0 = 全体
+
+/* ================= 収録データの解析（build.py と同じ考え方） ================= */
+function analyse(rec) {
+  const ev = rec.events.map((e, i) => Object.assign({ _i: i }, e)).sort((a, b) => a.t - b.t || a._i - b._i);
+  const cps = [], presses = [], ng = [];
+  let ngs = null;
+  const stop = [...ev].reverse().find(e => e.type === 'rec_stop');
+  const tEnd = (stop || ev[ev.length - 1]).t;
+  const push = (t, key) => { if (cps.length && Math.abs(cps[cps.length - 1].t - t) < 1e-9) cps[cps.length - 1].key = key; else cps.push({ t, key }); };
+  for (const e of ev) {
+    if (e.type === 'show_topic') push(e.t, { k: 'topic' });
+    else if (e.type === 'show_answer') push(e.t, { k: 'answer', id: e.id });
+    else if (e.type === 'show_result') push(e.t, { k: 'result' });
+    else if (e.type === 'score') presses.push({ t: e.t, id: e.id, v: e.value });
+    else if (e.type === 'ng_start') { if (ngs == null) ngs = e.t; }
+    else if (e.type === 'ng_end') { if (ngs != null) { ng.push({ a: ngs, b: e.t }); ngs = null; } }
+  }
+  if (ngs != null) ng.push({ a: ngs, b: tEnd });
+  return { cps, presses, ng, tStart: cps.length ? cps[0].t : 0, tEnd };
+}
+function scoreAt(id, t) {
+  for (let i = E.presses.length - 1; i >= 0; i--) { const p = E.presses[i]; if (p.t <= t && p.id === id) return p.v; }
+  return null;
+}
+function stateAt(t) {
+  let cur = null;
+  for (const c of E.cps) { if (c.t <= t) cur = c; else break; }
+  return cur;
+}
+function normalizeNG(list) {
+  const a = list.map(n => ({ a: clamp(r3(Math.min(n.a, n.b)), 0, E.dur), b: clamp(r3(Math.max(n.a, n.b)), 0, E.dur) }))
+    .filter(n => n.b - n.a >= 0.02).sort((x, y) => x.a - y.a);
+  const out = [];
+  for (const n of a) { if (out.length && n.a <= out[out.length - 1].b + 0.001) out[out.length - 1].b = Math.max(out[out.length - 1].b, n.b); else out.push({ a: n.a, b: n.b }); }
+  return out;
+}
+
+/* ================= 読み込み ================= */
+const picked = { json: null, audio: null };
+function refreshPicked() {
+  const j = picked.json, a = picked.audio;
+  const f1 = $('#fJson'), f2 = $('#fAudio');
+  f1.textContent = 'recording.json：' + (j ? '✔ ' + j.name : '未選択'); f1.className = 'msg ' + (j ? 'file-ok' : 'file-no');
+  f2.textContent = '録音ファイル：' + (a ? '✔ ' + a.name : '未選択'); f2.className = 'msg ' + (a ? 'file-ok' : 'file-no');
+}
+function onFiles(files) {
+  for (const f of files) {
+    if (/\.json$/i.test(f.name) || f.type === 'application/json') picked.json = f;
+    else if (/^audio\//.test(f.type) || /\.(webm|m4a|ogg|mp4|wav|opus|mp3|aac)$/i.test(f.name)) picked.audio = f;
+  }
+  refreshPicked();
+  if (picked.json && picked.audio) openFiles(picked.json, picked.audio);
+  else setMsg($('#loadMsg'), '残りのファイルも選んでください（もう一度「ファイルを選ぶ」）', '');
+}
+async function openFiles(jf, af) {
+  setMsg($('#loadMsg'), '読み込み中…', '');
+  try {
+    const rec = JSON.parse(await jf.text());
+    validateRec(rec);
+    if (rec.audio && rec.audio.file && rec.audio.file !== af.name) toast('音声ファイル名が記録と違います（' + rec.audio.file + '）。そのまま続けます');
+    await start(rec, af, af.name, false);
+  } catch (e) { setMsg($('#loadMsg'), errText(e), 'err'); }
+}
+function validateRec(rec) {
+  if (!rec || !Array.isArray(rec.events) || !Array.isArray(rec.answers)) throw new Error('recording.json の形式が違います（events / answers がありません）。');
+  if (!rec.events.some(e => e.type === 'show_topic' || e.type === 'show_answer')) throw new Error('お題・回答の切り替え記録がありません。');
+}
+function errText(e) { return e instanceof SyntaxError ? 'JSONとして読めません。recording.json を選んでください。' : (e.message || String(e)); }
+
+async function decodeAudio(blob) {
+  const ab = await blob.arrayBuffer();
+  let ctx;
+  try { ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 }); }   // 軽く読み込む（編集用）
+  catch (_) { ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+  const buffer = await new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p && p.catch) p.catch(rej); });
+  return { ctx, buffer };
+}
+function makePeaks(buf) {
+  const n = buf.length, B = Math.max(1, Math.round(buf.sampleRate / 100)), N = Math.ceil(n / B);
+  const mn = new Float32Array(N), mx = new Float32Array(N);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < N; i++) {
+      let lo = 0, hi = 0; const s = i * B, e = Math.min(n, s + B);
+      for (let j = s; j < e; j++) { const v = d[j]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (lo < mn[i]) mn[i] = lo; if (hi > mx[i]) mx[i] = hi;
+    }
+  }
+  let max = 0.001; for (let i = 0; i < N; i++) { max = Math.max(max, -mn[i], mx[i]); }
+  return { mn, mx, B, N, sr: buf.sampleRate, gain: Math.min(20, 0.92 / max) };
+}
+async function start(rec, audioBlob, audioName, fromSession) {
+  setMsg($('#loadMsg'), '音声を読み込み中…（長い収録は数秒かかります）', '');
+  const { ctx, buffer } = await decodeAudio(audioBlob);
+  stopAudio(); if (P.ctx && P.ctx !== ctx) { try { P.ctx.close(); } catch (_) {} }
+  P.ctx = ctx; E.buffer = buffer; E.dur = buffer.duration; E.peaks = makePeaks(buffer);
+  E.rec = rec; E.audioBlob = audioBlob; E.audioName = audioName; E.fromSession = fromSession;
+  const an = analyse(rec);
+  E.cps = an.cps; E.presses = an.presses; E.tStart = an.tStart; E.tEnd = Math.min(an.tEnd, E.dur);
+  E.origNG = an.ng.map(n => ({ a: n.a, b: n.b }));
+  E.ng = normalizeNG(an.ng); E.pending = null; E.dirty = false;
+  E.draftKey = 'ogiri.edit.' + rec.episode + '.' + (rec.recorded_at || '');
+  try {                                                  // 前回の編集途中があれば復元
+    const d = JSON.parse(localStorage.getItem(E.draftKey) || 'null');
+    if (d && Array.isArray(d.ng)) { E.ng = normalizeNG(d.ng); E.dirty = true; toast('前回の編集途中を復元しました'); }
+  } catch (_) {}
+  P.offset = clamp(E.tStart, 0, E.dur); P.playing = false; P.stopAt = null;
+  E.span = 20; E.skip = false; E.rate = 1; $('#chkSkip').checked = false; $('#btnSpeed').textContent = '1×';
+  $('#tTotal').textContent = '/ ' + fmt(E.dur, 0);
+  show('edit');
+  { let c = window.innerHeight < 720; try { const v = localStorage.getItem('ogiri.edit.compact'); if (v != null) c = v === '1'; } catch (_) {} setCompact(c); }
+  renderAll(); resize(); lastKey = null; updatePreview(); draw();
+  setMsg($('#loadMsg'), '');
+}
+
+/* ================= 再生（デコード済みの音を、任意位置から鳴らす） ================= */
+function now() {
+  if (!P.playing) return P.offset;
+  return clamp(P.offset + (P.ctx.currentTime - P.startedAt) * E.rate, 0, E.dur);
+}
+function startSrc() {
+  const src = P.ctx.createBufferSource();
+  src.buffer = E.buffer; src.playbackRate.value = E.rate; src.connect(P.ctx.destination);
+  src.start(0, clamp(P.offset, 0, Math.max(0, E.dur - 0.01)));
+  P.startedAt = P.ctx.currentTime; P.src = src;
+}
+function stopSrc() { if (P.src) { try { P.src.onended = null; P.src.stop(); } catch (_) {} P.src = null; } }
+async function play() {
+  if (!E.buffer) return;
+  if (P.ctx.state === 'suspended') await P.ctx.resume();
+  if (P.offset >= E.dur - 0.05) P.offset = 0;
+  stopSrc(); startSrc(); P.playing = true; setPlayLabel(); loop();
+}
+function pause() { if (P.playing) { P.offset = now(); stopSrc(); P.playing = false; P.stopAt = null; setPlayLabel(); draw(); } }
+function stopAudio() { stopSrc(); P.playing = false; P.stopAt = null; }
+function seek(t) {
+  t = clamp(t, 0, E.dur);
+  if (P.playing) { stopSrc(); P.offset = t; startSrc(); } else P.offset = t;
+  requestDraw();
+}
+function setPlayLabel() { $('#btnPlay').textContent = P.playing ? '⏸' : '▶'; $('#btnPlay').setAttribute('aria-label', P.playing ? '一時停止' : '再生'); }
+function setRate(r) {
+  const t = now(); E.rate = r; if (P.playing) { stopSrc(); P.offset = t; startSrc(); }
+  $('#btnSpeed').textContent = (r === 1 ? '1' : r) + '×';
+}
+let rafId = 0;
+function loop() {
+  cancelAnimationFrame(rafId);
+  const tick = () => {
+    if (!P.playing) return;
+    let t = now();
+    if (E.skip || P.cutPreview) {                         // NG区間は飛ばす
+      const n = E.ng.find(n => t >= n.a && t < n.b);
+      if (n) { seek(n.b); t = n.b; }
+    }
+    if (P.stopAt != null && t >= P.stopAt) { P.cutPreview = false; pause(); toast('確認おわり'); return; }
+    if (t >= E.dur - 0.02) { pause(); P.offset = E.dur; draw(); return; }
+    updateClock(); updatePreview(); draw();
+    rafId = requestAnimationFrame(tick);
+  };
+  rafId = requestAnimationFrame(tick);
+}
+let drawQueued = false;
+function requestDraw() { if (drawQueued) return; drawQueued = true; requestAnimationFrame(() => { drawQueued = false; updateClock(); updatePreview(); draw(); }); }
+function updateClock() { $('#tNow').textContent = fmt(now(), 1); }
+
+/* ================= プレビュー（cards/card.html を、そのまま使う） ================= */
+let lastKey = null, cardReady = false, renderTok = 0;
+function frameWin() { try { return $('#cardFrame').contentWindow; } catch (_) { return null; } }
+$('#cardFrame').addEventListener('load', () => { const w = frameWin(); cardReady = !!(w && typeof w.renderCard === 'function'); lastKey = null; updatePreview(); });
+function specAt(t) {
+  const c = stateAt(t); if (!c) return { text: '（開始前）', spec: null };
+  const rec = E.rec, texts = {}; rec.answers.forEach(a => { texts[a.id] = a.text; });
+  if (c.key.k === 'topic') return { text: 'お題：' + rec.topic, spec: { type: 'topic', text: rec.topic } };
+  if (c.key.k === 'answer') {
+    const sc = scoreAt(c.key.id, t);
+    const spec = { type: 'answer', n: c.key.id, text: texts[c.key.id], topic: rec.topic }; if (sc != null) spec.score = sc;
+    return { text: `回答${c.key.id}「${texts[c.key.id]}」` + (sc != null ? `  点数 ${sc}` : ''), spec };
+  }
+  const items = rec.answers.map(a => ({ n: a.id, text: a.text, score: scoreAt(a.id, t) }));
+  return { text: '結果発表', spec: { type: 'result', topic: rec.topic, items } };
+}
+function updatePreview() {
+  if (!E.rec) return;
+  const t = now();
+  const inNG = E.ng.some(n => t >= n.a && t < n.b) || (E.pending != null && t >= E.pending);
+  $('#ngTint').hidden = !inNG;
+  const { text, spec } = specAt(t);
+  const key = JSON.stringify(spec) + '|' + text;
+  if (key === lastKey) return;
+  lastKey = key;
+  const w = frameWin();
+  if (cardReady && spec && w && typeof w.renderCard === 'function') {
+    $('#fallback').hidden = true; const tok = ++renderTok;
+    Promise.resolve(w.renderCard(spec)).catch(() => { if (tok === renderTok) { $('#fallback').hidden = false; $('#fallback').textContent = text; } });
+  } else { $('#fallback').hidden = false; $('#fallback').textContent = text; }
+}
+function resizeStage() { const k = $('#stage').clientWidth / 1920; $('#cardFrame').style.transform = `scale(${k})`; }
+
+/* ================= 時間軸（波形・カード・点数・NG） ================= */
+const cv = $('#tl'); const g = cv.getContext('2d');
+let CW = 0, CH = 150;
+function resize() {
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  CW = cv.clientWidth || 360; CH = 150;
+  cv.width = Math.round(CW * dpr); cv.height = Math.round(CH * dpr);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  resizeStage(); draw();
+}
+function spanSec() { return E.span > 0 ? Math.min(E.span, Math.max(4, E.dur)) : Math.max(4, E.dur); }
+function drawTimeline() {
+  if (!E.buffer) return;
+  const W = CW, H = CH, S = spanSec(), pps = W / S, t = now();
+  const t0 = E.span > 0 ? t - S / 2 : 0;                       // 全体表示は固定、それ以外は再生位置が中央
+  const X = tt => (tt - t0) * pps;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#1d2145'; g.fillRect(0, 0, W, H);
+
+  // 目盛り
+  const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
+  const step = steps.find(s => s * pps >= 64) || 300;
+  g.font = '11px system-ui,sans-serif'; g.textBaseline = 'top'; g.fillStyle = '#9aa0c8'; g.strokeStyle = 'rgba(154,160,200,.25)'; g.lineWidth = 1;
+  for (let tt = Math.ceil(Math.max(0, t0) / step) * step; tt <= t0 + S && tt <= E.dur; tt += step) {
+    const x = Math.round(X(tt)) + .5; g.beginPath(); g.moveTo(x, 14); g.lineTo(x, H); g.stroke(); g.fillText(fmt(tt, step < 1 ? 1 : 0), x + 3, 1);
+  }
+
+  // 波形
+  const pk = E.peaks, mid = 58, amp = 38;
+  g.fillStyle = '#8a69dd';
+  for (let x = 0; x < W; x++) {
+    const ta = t0 + x / pps, tb = t0 + (x + 1) / pps; if (tb < 0 || ta > E.dur) continue;
+    let i0 = Math.max(0, Math.floor(ta * 100)), i1 = Math.min(pk.N - 1, Math.max(i0, Math.floor(tb * 100)));
+    let lo = 0, hi = 0; for (let i = i0; i <= i1; i++) { if (pk.mn[i] < lo) lo = pk.mn[i]; if (pk.mx[i] > hi) hi = pk.mx[i]; }
+    const y1 = mid - hi * pk.gain * amp, y2 = mid - lo * pk.gain * amp;
+    g.fillRect(x, y1, 1, Math.max(1, y2 - y1));
+  }
+
+  // カード切り替え帯
+  const by = 100, bh = 18;
+  for (let k = 0; k < E.cps.length; k++) {
+    const c = E.cps[k], e = k + 1 < E.cps.length ? E.cps[k + 1].t : E.tEnd;
+    const xa = X(c.t), xb = X(e); if (xb < 0 || xa > W) continue;
+    g.fillStyle = c.key.k === 'topic' ? '#3a4080' : c.key.k === 'answer' ? '#6b46c1' : '#1f9d6d';
+    g.fillRect(xa, by, Math.max(1, xb - xa - 1), bh);
+    const w = xb - xa;
+    if (w > 16) { g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(c.key.k === 'topic' ? '題' : c.key.k === 'answer' ? String(c.key.id) : '結果', Math.max(xa, 0) + 4, by + bh / 2 + 1); g.textBaseline = 'top'; }
+  }
+  // 点数の押下
+  g.textBaseline = 'top';
+  for (const p of E.presses) {
+    const x = X(p.t); if (x < -10 || x > W + 10) continue;
+    g.strokeStyle = '#f4b942'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, 122); g.lineTo(x, 146); g.stroke();
+    if (pps > 8) { g.fillStyle = '#f4b942'; g.fillText(String(p.v), x + 3, 124); }
+  }
+  g.lineWidth = 1;
+
+  // NG
+  const regions = E.ng.map(n => ({ a: n.a, b: n.b }));
+  if (E.pending != null) regions.push({ a: E.pending, b: Math.max(E.pending, t), pending: true });
+  for (const n of regions) {
+    const xa = X(n.a), xb = X(n.b); if (xb < 0 || xa > W) continue;
+    g.fillStyle = n.pending ? 'rgba(255,77,94,.22)' : 'rgba(255,77,94,.38)'; g.fillRect(xa, 0, Math.max(2, xb - xa), H);
+    g.strokeStyle = '#ff4d5e'; g.lineWidth = 2; g.setLineDash(n.pending ? [5, 4] : []);
+    g.beginPath(); g.moveTo(xa, 0); g.lineTo(xa, H); g.stroke();
+    if (!n.pending) { g.beginPath(); g.moveTo(xb, 0); g.lineTo(xb, H); g.stroke(); }
+    g.setLineDash([]); g.lineWidth = 1;
+  }
+  // 再生位置
+  const px = E.span > 0 ? W / 2 : X(t);
+  g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke(); g.lineWidth = 1;
+  g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(px - 6, 0); g.lineTo(px + 6, 0); g.lineTo(px, 9); g.fill();
+}
+function draw() { if (E.buffer) { drawTimeline(); $('#zLabel').textContent = E.span > 0 ? Math.round(spanSec()) + '秒' : '全体'; } }
+
+// ドラッグで時間を動かす／タップでその位置へ
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  if (!E.buffer) return;
+  cv.setPointerCapture(e.pointerId);
+  drag = { x0: e.clientX, t0: now(), was: P.playing, moved: false, id: e.pointerId };
+  if (P.playing) { P.offset = now(); stopSrc(); P.playing = false; setPlayLabel(); }
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x0; if (Math.abs(dx) > 4) drag.moved = true;
+  if (!drag.moved) return;
+  const pps = CW / spanSec();
+  P.offset = clamp(E.span > 0 ? drag.t0 - dx / pps : drag.t0 + dx / pps, 0, E.dur);   // 拡大中は時間軸が動き、全体表示では再生位置が動く
+  requestDraw();
+});
+function endDrag(e) {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.moved && e && e.type === 'pointerup') {                 // タップ：その位置へ
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, pps = CW / spanSec();
+    P.offset = clamp(E.span > 0 ? d.t0 + (x - CW / 2) / pps : x / pps, 0, E.dur);
+  }
+  if (d.was) play(); else requestDraw();
+}
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
+
+/* ================= NG操作 ================= */
+function setDirty() {
+  E.dirty = true; renderNG(); renderSummary(); requestDraw();
+  try { localStorage.setItem(E.draftKey, JSON.stringify({ ng: E.ng })); } catch (_) {}
+}
+function ngButton() {
+  if (E.pending == null) { E.pending = now(); $('#btnNG').textContent = 'NG終了'; $('#btnNG').classList.add('on'); $('#btnNGcancel').hidden = false; requestDraw(); toast('NG開始：' + fmt(E.pending)); return; }
+  const a = E.pending, b = now();
+  if (b - a < 0.05) { toast('終了は、開始より後の位置で押してください'); return; }
+  E.pending = null; $('#btnNG').textContent = 'NG開始'; $('#btnNG').classList.remove('on'); $('#btnNGcancel').hidden = true;
+  E.ng = normalizeNG([...E.ng, { a, b }]); setDirty();
+  toast(`NGを追加：${fmt(a)} → ${fmt(b)}`);
+}
+function ngCancel() { E.pending = null; $('#btnNG').textContent = 'NG開始'; $('#btnNG').classList.remove('on'); $('#btnNGcancel').hidden = true; requestDraw(); }
+function renderNG() {
+  const ul = $('#ngList'); ul.textContent = '';
+  if (!E.ng.length) { const li = document.createElement('li'); li.className = 'empty'; li.style.border = '0'; li.style.background = 'transparent'; li.textContent = 'NG区間はありません。再生しながら「NG開始」「NG終了」を押してください。'; ul.appendChild(li); return; }
+  E.ng.forEach((n, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `
+      <div class="head"><span class="times" data-act="seek" data-i="${i}">#${i + 1} ${fmt(n.a)}→${fmt(n.b)} <span class="dur">${(n.b - n.a).toFixed(1)}秒</span></span>
+        <span class="acts"><button class="btn sm primary" data-act="prev" data-i="${i}">▶確認</button><button class="btn sm" data-act="del" data-i="${i}">削除</button></span></div>
+      <div class="edges">
+        <div class="edge"><b>開始</b><button class="btn sm" data-act="a-" data-i="${i}">−</button><button class="btn sm" data-act="a+" data-i="${i}">＋</button><button class="btn sm" data-act="anow" data-i="${i}">今</button></div>
+        <div class="edge"><b>終了</b><button class="btn sm" data-act="b-" data-i="${i}">−</button><button class="btn sm" data-act="b+" data-i="${i}">＋</button><button class="btn sm" data-act="bnow" data-i="${i}">今</button></div>
+      </div>`;
+    ul.appendChild(li);
+  });
+}
+$('#ngList').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const i = Number(b.dataset.i), n = E.ng[i]; if (!n) return;
+  const act = b.dataset.act;
+  if (act === 'seek') { seek(Math.max(0, n.a - 1)); return; }
+  if (act === 'del') { E.ng.splice(i, 1); setDirty(); return; }
+  if (act === 'prev') { previewCut(n); return; }
+  const f = { 'a-': () => { n.a -= 0.1; }, 'a+': () => { n.a += 0.1; }, 'b-': () => { n.b -= 0.1; }, 'b+': () => { n.b += 0.1; },
+    anow: () => { n.a = now(); }, bnow: () => { n.b = now(); } }[act];
+  if (!f) return;
+  f();
+  if (n.b - n.a < 0.05) { toast('開始は終了より前にしてください'); n.a = Math.min(n.a, n.b - 0.05); }
+  E.ng = normalizeNG(E.ng); setDirty();
+});
+function previewCut(n) {
+  P.cutPreview = true; P.stopAt = Math.min(E.dur, n.b + 2);
+  P.offset = Math.max(0, n.a - 2); if (P.playing) { stopSrc(); } P.playing = false;
+  play();
+}
+function renderSummary() {
+  const t0 = E.tStart, t1 = E.tEnd; let cut = 0;
+  for (const n of E.ng) { const a = Math.max(n.a, t0), b = Math.min(n.b, t1); if (b > a) cut += b - a; }
+  $('#summary').textContent = `動画の長さ：${fmt(Math.max(0, t1 - t0 - cut), 0)}（収録 ${fmt(t1 - t0, 0)} から、NG ${E.ng.length}件・計 ${cut.toFixed(1)} 秒をカット）`;
+  $('#info').textContent = `第${E.rec.episode}回 ／ NG ${E.ng.length}件`;
+}
+function renderAll() { renderNG(); renderSummary(); setPlayLabel(); updateClock(); }
+
+/* ================= 保存 ================= */
+function buildSaved() {
+  const rec = JSON.parse(JSON.stringify(E.rec));
+  const before = (rec.edit && rec.edit.ng_before) ? rec.edit.ng_before : E.origNG.map(n => [r3(n.a), r3(n.b)]);
+  const evs = rec.events.filter(e => e.type !== 'ng_start' && e.type !== 'ng_end');
+  for (const n of E.ng) { evs.push({ t: r3(n.a), type: 'ng_start', edited: true }); evs.push({ t: r3(n.b), type: 'ng_end', edited: true }); }
+  evs.sort((x, y) => x.t - y.t);                       // 安定ソート（同時刻は元の順を保つ）
+  rec.events = evs;
+  rec.edit = { tool: APP, edited_at: new Date().toISOString(), ng_before: before, ng_after: E.ng.map(n => [r3(n.a), r3(n.b)]) };
+  return rec;
+}
+function jsonName() { return 'ep' + pad(E.rec.episode, 3) + '_recording.json'; }
+function download(blob, name) {
+  const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+async function saveAll() {
+  const blob = new Blob([JSON.stringify(buildSaved(), null, 2)], { type: 'application/json' });
+  download(blob, jsonName());
+  if (E.fromSession) { await new Promise(r => setTimeout(r, 700)); download(E.audioBlob, E.audioName); }
+  E.dirty = false; try { localStorage.removeItem(E.draftKey); } catch (_) {}
+  toast(E.fromSession ? '保存しました（recording.json と音声）' : '保存しました（recording.json）');
+}
+async function shareAll() {
+  const jf = new File([JSON.stringify(buildSaved(), null, 2)], jsonName(), { type: 'application/json' });
+  const files = [jf]; if (E.fromSession) files.push(new File([E.audioBlob], E.audioName, { type: E.audioBlob.type }));
+  try {
+    if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files, title: jsonName() }); E.dirty = false; try { localStorage.removeItem(E.draftKey); } catch (_) {} return; }
+    if (navigator.canShare && navigator.canShare({ files: [jf] })) { await navigator.share({ files: [jf], title: jsonName() }); E.dirty = false; return; }
+    toast('この端末では共有できません。保存ボタンを使ってください');
+  } catch (e) { if (e.name !== 'AbortError') toast('共有できませんでした：' + (e.message || e.name)); }
+}
+
+/* ================= 直近の収録（index.html の端末内バックアップ） ================= */
+let _db;
+function openDB() {
+  if (_db) return _db;
+  _db = new Promise((res, rej) => {
+    if (!('indexedDB' in window)) return rej(new Error('no idb'));
+    const r = indexedDB.open('ogiri-recorder', 1);
+    r.onupgradeneeded = () => { r.transaction.abort(); rej(new Error('no data')); };   // 収録アプリ側が作るDB。無ければ作らない
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  return _db;
+}
+async function latestSession() {
+  const db = await openDB();
+  const all = await new Promise((res, rej) => { const q = db.transaction('sessions').objectStore('sessions').getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  all.sort((a, b) => b.savedAt - a.savedAt); return all[0] || null;
+}
+async function sessionChunks(sid) {
+  const db = await openDB();
+  return new Promise((res, rej) => { const q = db.transaction('chunks').objectStore('chunks').index('sid').getAll(IDBKeyRange.only(sid)); q.onsuccess = () => res(q.result.sort((a, b) => a.seq - b.seq)); q.onerror = () => rej(q.error); });
+}
+function recFromSession(s) {   // index.html の makeOutputs と同じ形式
+  const ext = /mp4/.test(s.mime) ? 'm4a' : /ogg/.test(s.mime) ? 'ogg' : 'webm';
+  const base = 'ep' + pad(s.episode, 3); let events = s.events.slice(), recovered = false;
+  if (!events.some(e => e.type === 'rec_stop')) {
+    recovered = true; const last = events.length ? events[events.length - 1].t : 0;
+    if (events.filter(e => e.type === 'ng_start').length > events.filter(e => e.type === 'ng_end').length) events.push({ t: last, type: 'ng_end', auto: true });
+    events.push({ t: last, type: 'rec_stop', recovered: true });
+  }
+  const vals = s.answers.map(a => s.scores[a.id]).filter(v => typeof v === 'number'), max = vals.length ? Math.max(...vals) : null;
+  return { schema_version: 1, app: 'ogiri-recorder/0.1', episode: s.episode, topic: s.topic, answers: s.answers,
+    recorded_at: new Date(s.startedAt).toISOString(), score_range: [0, 5], settings: { repeat_topic: s.repeatTopic !== false },
+    audio: { file: `${base}_audio.${ext}`, mime: s.mime, duration_sec: events[events.length - 1].t, mic_label: s.micLabel },
+    events, scores: s.scores, comments: s.comments,
+    stats: { answered: vals.length, average: vals.length ? Math.round(vals.reduce((x, y) => x + y, 0) / vals.length * 100) / 100 : null, best_score: max, best_ids: max == null ? [] : s.answers.filter(a => s.scores[a.id] === max).map(a => a.id) },
+    recovered };
+}
+async function openLatest() {
+  setMsg($('#loadMsg'), '読み込み中…', '');
+  try {
+    const s = await latestSession(); if (!s) throw new Error('この端末に収録データがありません。');
+    const chunks = await sessionChunks(s.id); if (!chunks.length) throw new Error('音声データが見つかりません。');
+    const rec = recFromSession(s);
+    const blob = new Blob(chunks.map(c => c.blob), { type: (s.mime || 'audio/webm').split(';')[0] });
+    await start(rec, blob, rec.audio.file, true);
+  } catch (e) { setMsg($('#loadMsg'), errText(e), 'err'); }
+}
+async function checkRecent() {
+  try {
+    const s = await latestSession(); if (!s) return;
+    const d = new Date(s.savedAt);
+    $('#recentMsg').textContent = `第${s.episode}回（${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}）。ファイルを選ばずに、そのまま編集できます。`;
+    $('#recent').hidden = false;
+    if (/[?&]open=latest/.test(location.search)) openLatest();
+  } catch (_) { /* 収録アプリのデータなし */ }
+}
+
+/* ================= イベント結線 ================= */
+$('#btnPick').addEventListener('click', () => $('#fileIn').click());
+$('#fileIn').addEventListener('change', e => { onFiles([...e.target.files]); e.target.value = ''; });
+$('#btnRecent').addEventListener('click', openLatest);
+$('#btnPlay').addEventListener('click', () => { if (P.playing) pause(); else { P.cutPreview = false; play(); } });
+$('#bBack5').addEventListener('click', () => seek(now() - 5));
+$('#bBack1').addEventListener('click', () => seek(now() - 1));
+$('#bFwd1').addEventListener('click', () => seek(now() + 1));
+$('#bFwd5').addEventListener('click', () => seek(now() + 5));
+$('#btnSpeed').addEventListener('click', () => setRate(E.rate === 1 ? 1.5 : E.rate === 1.5 ? 2 : 1));
+$('#chkSkip').addEventListener('change', e => { E.skip = e.target.checked; });
+$('#zIn').addEventListener('click', () => { const i = SPANS.indexOf(E.span); E.span = SPANS[Math.max(0, i - 1)]; requestDraw(); });
+$('#zOut').addEventListener('click', () => { const i = SPANS.indexOf(E.span); E.span = SPANS[Math.min(SPANS.length - 1, i + 1)]; requestDraw(); });
+function setCompact(on) {
+  $('.sticky').classList.toggle('compact', on); $('#btnPrevToggle').textContent = on ? 'プレビュー ▸' : 'プレビュー ▾'; $('#btnPrevToggle').setAttribute('aria-expanded', String(!on));
+  try { localStorage.setItem('ogiri.edit.compact', on ? '1' : '0'); } catch (_) {}
+  if (!on) { resizeStage(); lastKey = null; updatePreview(); }
+}
+$('#btnPrevToggle').addEventListener('click', () => setCompact(!$('.sticky').classList.contains('compact')));
+$('#btnNG').addEventListener('click', ngButton);
+$('#btnNGcancel').addEventListener('click', ngCancel);
+$('#btnSave').addEventListener('click', saveAll);
+$('#btnShare').addEventListener('click', shareAll);
+$('#btnClear').addEventListener('click', e => {
+  const b = e.currentTarget;
+  if (!b._armed) { b._armed = true; b._o = b.textContent; b.textContent = 'もう一度押すと、すべて消します'; setTimeout(() => { b._armed = false; b.textContent = b._o; }, 3000); return; }
+  b._armed = false; b.textContent = b._o; E.ng = []; setDirty();
+});
+$('#btnBack').addEventListener('click', () => { if (E.dirty && !confirmBack()) return; pause(); picked.json = picked.audio = null; refreshPicked(); show('load'); });
+let backArmed = 0;
+function confirmBack() { if (Date.now() - backArmed < 3000) return true; backArmed = Date.now(); toast('未保存の変更があります。もう一度押すと戻ります'); return false; }
+window.addEventListener('resize', () => { if (E.buffer) resize(); });
+window.addEventListener('beforeunload', e => { if (E.dirty && E.ng.length) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('keydown', e => {                       // PCのブラウザ用
+  if (!E.buffer || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (e.code === 'Space') { e.preventDefault(); $('#btnPlay').click(); }
+  else if (e.key === 'ArrowLeft') seek(now() - (e.shiftKey ? 5 : 1));
+  else if (e.key === 'ArrowRight') seek(now() + (e.shiftKey ? 5 : 1));
+  else if (e.key === 'n' || e.key === 'N') ngButton();
+});
+
+window.__edit = { E, P, now, seek, play, pause, buildSaved, ngButton, normalizeNG, analyse, specAt, openFiles, fmt };
+refreshPicked();
+checkRecent();
+})();
+</script>
+</body>
+</html>
