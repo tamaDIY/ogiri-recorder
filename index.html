@@ -51,6 +51,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px soli
 .btn.ghost{background:transparent}
 .btn.big{width:100%;min-height:62px;font-size:19px}
 .btn:disabled{opacity:.4;cursor:not-allowed}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit;margin:0 0 14px;text-align:center}
 .btn:focus-visible,.zb:focus-visible,.ng:focus-visible,.menu:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .msg{margin:8px 0 0;font-size:14px;color:var(--muted);word-break:break-word}
 .msg.ok{color:var(--ok)}
@@ -271,6 +272,7 @@ audio{width:100%;margin:6px 0 14px}
         <button id="btnSaveJson" class="btn ghost">JSONだけ保存</button>
       </div>
     </div>
+    <a class="btn big" id="linkEdit" href="edit.html?open=latest">この収録のNG区間を、スマホで編集する</a>
     <p class="help">保存先は端末の「ダウンロード」フォルダです。Chromeが複数ファイルのダウンロードを確認してきたら「許可」を選んでください。このデータは、PCに送り終えるまでこの端末にも残ります（新しい収録を始めると、古いものから自動で消えます）。</p>
     <button id="btnAgain" class="btn ghost big">新しい収録へ</button>
   </div>
