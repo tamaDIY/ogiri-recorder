@@ -60,7 +60,7 @@ details.cfg[open] summary::after{content:'▴'}
 #cfgBadge{font-weight:400;font-size:14px;color:var(--muted)}
 .field{display:block;margin:10px 0 4px;font-weight:700;font-size:14px}
 .sendbox{margin:0 0 16px;padding:12px 14px;border-left:4px solid var(--zabuton-l);background:var(--ink-2);border-radius:0 10px 10px 0}
-.sendbox p{margin:0 0 10px;font-size:14px}
+.sendbox p{margin:0 0 10px;font-size:14px;white-space:pre-line}
 .sendbox p.err{color:var(--rec)}
 .sendbox p.ok{color:var(--ok)}
 .sheet{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center}
@@ -68,7 +68,7 @@ details.cfg[open] summary::after{content:'▴'}
 .sheet-in h2{margin:0;font-size:20px}
 a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit;margin:0 0 14px;text-align:center}
 .btn:focus-visible,.zb:focus-visible,.ng:focus-visible,.menu:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-.msg{margin:8px 0 0;font-size:14px;color:var(--muted);word-break:break-word}
+.msg{margin:8px 0 0;font-size:14px;color:var(--muted);word-break:break-word;white-space:pre-line}
 .msg.ok{color:var(--ok)}
 .msg.err{color:var(--rec)}
 #preview{margin-top:12px;padding:12px 14px;border-left:4px solid var(--zabuton-l);background:var(--ink-2);border-radius:0 10px 10px 0}
@@ -982,6 +982,37 @@ async function callSheet(payload) {
   } finally { clearTimeout(tm); }
 }
 
+// 返事を確実に読み取れる経路（JSONP）：<script>タグで読み込むので、ブラウザの制限(CORS)を受けない
+const NO_ACCESS = '受け口から返事を受け取れませんでした。次の3つを確認してください。\n① URLが「…/exec」で終わる、デプロイ画面のURLである\n② デプロイの「アクセスできるユーザー」が「全員」になっている\n③ 最新の Code.gs を貼り替えて、「新しいバージョン」でデプロイし直している';
+const UNREACHABLE = NO_ACCESS, NO_REPLY = NO_ACCESS;
+function jsonp(params, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(sheetCfg().url); } catch (_) { return reject(new SheetError('bad-url', 'URLの形が正しくありません。')); }
+    const cb = '__ogiri_cb_' + Date.now().toString(36) + Math.floor(Math.random() * 1e6);
+    Object.entries(Object.assign({}, params, { callback: cb })).forEach(([k, v]) => u.searchParams.set(k, v));
+    const s = document.createElement('script'); let done = false, t;
+    const cleanup = () => { done = true; clearTimeout(t); try { delete window[cb]; } catch (_) { window[cb] = undefined; } s.remove(); };
+    window[cb] = data => { if (done) return; cleanup(); resolve(data); };
+    s.onerror = () => { if (done) return; cleanup(); reject(new SheetError('unreachable', UNREACHABLE)); };
+    t = setTimeout(() => { if (done) return; cleanup(); reject(new SheetError('no-reply', NO_REPLY)); }, timeoutMs || S.jsonpTimeout || 15000);
+    s.src = u.toString(); document.head.appendChild(s);
+  });
+}
+// 送信のあと、その回の行が、シートに実際に入ったかを確かめる（POSTの返事を読めないときに必要）
+async function verifySent(rec) {
+  const { token } = sheetCfg(), want = localStamp(rec.recorded_at);
+  for (let i = 0; i < 4; i++) {
+    await sleep(i === 0 ? 700 : 1500);
+    let r;
+    try { r = await jsonp({ action: 'status', token, episode: rec.episode }, 8000); }
+    catch (e) { if (e instanceof SheetError && (e.code === 'unreachable' || e.code === 'no-reply') && i < 3) continue; throw e; }
+    if (!r.ok) throw new SheetError(r.error || 'error', SHEET_ERRORS[r.error] || ('エラー：' + r.error));
+    if (r.rows === rec.answers.length && r.recorded_at === want) return r;
+  }
+  return null;
+}
+
 // --- 完了画面：送信の状態 ---
 function renderSend(kind, msg, forRec) {
   const rec = S.out && S.out.rec; if (!rec || (forRec && forRec !== rec)) return;
@@ -1004,10 +1035,16 @@ async function sendScores() {
   S.sending = true; renderSend('sending');
   try {
     const r = await callSheet(scorePayload(rec));
+    let note;
+    if (r.opaque) {                                           // POSTの返事は読めない → シートに入ったかを、別の経路で確かめる
+      const v = await verifySent(rec);
+      if (!v) throw new SheetError('unverified', '送信しましたが、シートに反映されたことを確認できませんでした。合言葉と、Code.gs のデプロイ（新しいバージョン）を確認してください。Apps Script の「実行数」にエラーが出ている場合があります。');
+      note = `（シートで${v.rows}行を確認しました）`;
+    } else {
+      note = r.replaced ? `（${r.written}行。以前の第${rec.episode}回の${r.replaced}行を置き換えました）` : `（${r.written}行）`;
+    }
     lsSet(sentKey(rec), 'sent:' + new Date().toISOString());
-    S.sendNoteFor = rec;
-    S.sendNote = r.opaque ? '（結果を画面で確認できません。スプレッドシートで確認してください）'
-      : r.replaced ? `（${r.written}行。以前の第${rec.episode}回の${r.replaced}行を置き換えました）` : `（${r.written}行）`;
+    S.sendNoteFor = rec; S.sendNote = note;
     renderSend('done', '', rec); toast('点数を送信しました');
   } catch (e) { renderSend('error', errMsg(e), rec); }
   finally { S.sending = false; }
@@ -1041,9 +1078,9 @@ async function testCfg() {
   if (!saveCfg()) return;
   const msg = $('#cfgMsg'); setMsg(msg, '接続を確認中…', '');
   try {
-    const r = await callSheet({ action: 'ping', token: sheetCfg().token, app: APP_ID });
-    setMsg(msg, r.opaque ? '送信しましたが、返事を画面で読めませんでした。スプレッドシートに「履歴」シートができていれば成功です。'
-      : `接続できました。シート「${r.sheet}」（記録 ${r.rows}行）`, 'ok');
+    const r = await jsonp({ action: 'ping', token: sheetCfg().token });
+    if (!r.ok) throw new SheetError(r.error || 'error', SHEET_ERRORS[r.error] || ('エラー：' + r.error));
+    setMsg(msg, `接続できました。シート「${r.sheet}」（記録 ${r.rows}行）`, 'ok');
   } catch (e) { setMsg(msg, errMsg(e), 'err'); }
 }
 
@@ -1112,7 +1149,7 @@ document.addEventListener('visibilitychange', () => {
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!$('#rec').hidden) fitSoon(); });
 
 // 開発・テスト用に最小限の内部状態を公開（収録データの形式確認など）
-window.__ogiri = { S, normalizeEpisode, extractJson, makeOutputs, sendScores, scorePayload, sheetCfg, askSend, showFinish };
+window.__ogiri = { S, jsonp, normalizeEpisode, extractJson, makeOutputs, sendScores, scorePayload, sheetCfg, askSend, showFinish };
 
 try { if (localStorage.getItem('ogiri.repeatTopic') === '0') $('#repeatTopic').checked = false; } catch (_) {}
 if (!navigator.mediaDevices?.getUserMedia) setMsg($('#micMsg'), insecureText(), 'err');
