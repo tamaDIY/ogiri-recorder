@@ -70,7 +70,9 @@ h1{font-size:26px;font-weight:900;margin:0 0 4px}
 #zLabel{font-size:12px;color:var(--muted);min-width:38px;text-align:center}
 .rbox{display:flex;align-items:center;gap:8px}
 .sticky.compact #stage{display:none}
-.ngbar{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:8px}
+.ngbar{display:flex;gap:8px;margin-top:8px}
+#btnNG{flex:1}
+#btnUndo,#btnRedo{min-height:56px;padding:0 12px;white-space:nowrap}
 #btnNG{min-height:56px;font-size:18px;border-color:var(--rec);color:var(--rec);background:transparent}
 #btnNG.on{background:var(--rec);color:#fff}
 
@@ -149,6 +151,8 @@ h1{font-size:26px;font-weight:900;margin:0 0 4px}
     <div class="ngbar">
       <button class="btn" id="btnNG">NG開始</button>
       <button class="btn ghost" id="btnNGcancel" hidden>取消</button>
+      <button class="btn" id="btnUndo" aria-label="元に戻す" title="元に戻す (Ctrl+Z)" disabled>↩ 戻す</button>
+      <button class="btn" id="btnRedo" aria-label="やり直す" title="やり直す (Ctrl+Shift+Z)" disabled>↪</button>
     </div>
   </div></div>
 
@@ -161,7 +165,7 @@ h1{font-size:26px;font-weight:900;margin:0 0 4px}
       <button class="btn ghost" id="btnClear">NGをすべて消す</button>
       <button class="btn ghost" id="btnBack">ファイルを選び直す</button>
     </div>
-    <p class="help">リストの「−」「＋」は0.1秒ずつ、「今」は再生位置に合わせます。保存した recording.json を、元のファイルに上書きして PC の build.py に渡します。元のNG区間は、ファイル内の edit.ng_before に残ります。</p>
+    <p class="help">リストの「−」「＋」は0.1秒ずつ、「今」は再生位置に合わせます。操作を間違えたら「↩ 戻す」（PCは Ctrl+Z）で1つ前に戻せます。保存した recording.json を、元のファイルに上書きして PC の build.py に渡します。元のNG区間は、ファイル内の edit.ng_before に残ります。</p>
   </div>
 </main>
 
@@ -189,6 +193,7 @@ const E = {
   span: 30, skip: false, rate: 1, draftKey: '',
 };
 const P = { ctx: null, src: null, startedAt: 0, offset: 0, playing: false, stopAt: null };
+const H = { u: [], r: [] };                       // 元に戻す／やり直す の履歴（NG区間の一覧を丸ごと保存）
 const SPANS = [8, 20, 45, 120, 360, 0];            // 0 = 全体
 
 /* ================= 収録データの解析（build.py と同じ考え方） ================= */
@@ -290,7 +295,7 @@ async function start(rec, audioBlob, audioName, fromSession) {
   const an = analyse(rec);
   E.cps = an.cps; E.presses = an.presses; E.tStart = an.tStart; E.tEnd = Math.min(an.tEnd, E.dur);
   E.origNG = an.ng.map(n => ({ a: n.a, b: n.b }));
-  E.ng = normalizeNG(an.ng); E.pending = null; E.dirty = false;
+  E.ng = normalizeNG(an.ng); E.pending = null; E.dirty = false; H.u.length = 0; H.r.length = 0;
   E.draftKey = 'ogiri.edit.' + rec.episode + '.' + (rec.recorded_at || '');
   try {                                                  // 前回の編集途中があれば復元
     const d = JSON.parse(localStorage.getItem(E.draftKey) || 'null');
@@ -301,7 +306,7 @@ async function start(rec, audioBlob, audioName, fromSession) {
   $('#tTotal').textContent = '/ ' + fmt(E.dur, 0);
   show('edit');
   { let c = window.innerHeight < 720; try { const v = localStorage.getItem('ogiri.edit.compact'); if (v != null) c = v === '1'; } catch (_) {} setCompact(c); }
-  renderAll(); resize(); lastKey = null; updatePreview(); draw();
+  renderAll(); updateUndoUI(); resize(); lastKey = null; updatePreview(); draw();
   setMsg($('#loadMsg'), '');
 }
 
@@ -497,15 +502,29 @@ function setDirty() {
   E.dirty = true; renderNG(); renderSummary(); requestDraw();
   try { localStorage.setItem(E.draftKey, JSON.stringify({ ng: E.ng })); } catch (_) {}
 }
+const snap = () => JSON.stringify(E.ng);
+function commit(label) { H.u.push({ ng: snap(), label }); if (H.u.length > 200) H.u.shift(); H.r.length = 0; updateUndoUI(); }
+function updateUndoUI() { $('#btnUndo').disabled = !(H.u.length || E.pending != null); $('#btnRedo').disabled = !H.r.length; }
+function undo() {
+  if (E.pending != null) { ngCancel(); toast('NG開始を取り消しました'); return; }
+  const s = H.u.pop(); if (!s) { toast('元に戻す操作はありません'); return; }
+  H.r.push({ ng: snap(), label: s.label });
+  E.ng = JSON.parse(s.ng); setDirty(); updateUndoUI(); toast('元に戻しました：' + s.label);
+}
+function redo() {
+  const s = H.r.pop(); if (!s) { toast('やり直す操作はありません'); return; }
+  H.u.push({ ng: snap(), label: s.label });
+  E.ng = JSON.parse(s.ng); setDirty(); updateUndoUI(); toast('やり直しました：' + s.label);
+}
 function ngButton() {
-  if (E.pending == null) { E.pending = now(); $('#btnNG').textContent = 'NG終了'; $('#btnNG').classList.add('on'); $('#btnNGcancel').hidden = false; requestDraw(); toast('NG開始：' + fmt(E.pending)); return; }
+  if (E.pending == null) { E.pending = now(); $('#btnNG').textContent = 'NG終了'; $('#btnNG').classList.add('on'); $('#btnNGcancel').hidden = false; updateUndoUI(); requestDraw(); toast('NG開始：' + fmt(E.pending)); return; }
   const a = E.pending, b = now();
   if (b - a < 0.05) { toast('終了は、開始より後の位置で押してください'); return; }
   E.pending = null; $('#btnNG').textContent = 'NG開始'; $('#btnNG').classList.remove('on'); $('#btnNGcancel').hidden = true;
-  E.ng = normalizeNG([...E.ng, { a, b }]); setDirty();
+  commit('NG追加'); E.ng = normalizeNG([...E.ng, { a, b }]); setDirty();
   toast(`NGを追加：${fmt(a)} → ${fmt(b)}`);
 }
-function ngCancel() { E.pending = null; $('#btnNG').textContent = 'NG開始'; $('#btnNG').classList.remove('on'); $('#btnNGcancel').hidden = true; requestDraw(); }
+function ngCancel() { E.pending = null; $('#btnNG').textContent = 'NG開始'; $('#btnNG').classList.remove('on'); $('#btnNGcancel').hidden = true; updateUndoUI(); requestDraw(); }
 function renderNG() {
   const ul = $('#ngList'); ul.textContent = '';
   if (!E.ng.length) { const li = document.createElement('li'); li.className = 'empty'; li.style.border = '0'; li.style.background = 'transparent'; li.textContent = 'NG区間はありません。再生しながら「NG開始」「NG終了」を押してください。'; ul.appendChild(li); return; }
@@ -526,11 +545,12 @@ $('#ngList').addEventListener('click', e => {
   const i = Number(b.dataset.i), n = E.ng[i]; if (!n) return;
   const act = b.dataset.act;
   if (act === 'seek') { seek(Math.max(0, n.a - 1)); return; }
-  if (act === 'del') { E.ng.splice(i, 1); setDirty(); return; }
+  if (act === 'del') { commit('NG削除'); E.ng.splice(i, 1); setDirty(); return; }
   if (act === 'prev') { previewCut(n); return; }
   const f = { 'a-': () => { n.a -= 0.1; }, 'a+': () => { n.a += 0.1; }, 'b-': () => { n.b -= 0.1; }, 'b+': () => { n.b += 0.1; },
     anow: () => { n.a = now(); }, bnow: () => { n.b = now(); } }[act];
   if (!f) return;
+  commit('NG調整');
   f();
   if (n.b - n.a < 0.05) { toast('開始は終了より前にしてください'); n.a = Math.min(n.a, n.b - 0.05); }
   E.ng = normalizeNG(E.ng); setDirty();
@@ -659,12 +679,14 @@ function setCompact(on) {
 $('#btnPrevToggle').addEventListener('click', () => setCompact(!$('.sticky').classList.contains('compact')));
 $('#btnNG').addEventListener('click', ngButton);
 $('#btnNGcancel').addEventListener('click', ngCancel);
+$('#btnUndo').addEventListener('click', undo);
+$('#btnRedo').addEventListener('click', redo);
 $('#btnSave').addEventListener('click', saveAll);
 $('#btnShare').addEventListener('click', shareAll);
 $('#btnClear').addEventListener('click', e => {
   const b = e.currentTarget;
   if (!b._armed) { b._armed = true; b._o = b.textContent; b.textContent = 'もう一度押すと、すべて消します'; setTimeout(() => { b._armed = false; b.textContent = b._o; }, 3000); return; }
-  b._armed = false; b.textContent = b._o; E.ng = []; setDirty();
+  b._armed = false; b.textContent = b._o; if (E.ng.length) commit('すべて削除'); E.ng = []; setDirty();
 });
 $('#btnBack').addEventListener('click', () => { if (E.dirty && !confirmBack()) return; pause(); picked.json = picked.audio = null; refreshPicked(); show('load'); });
 let backArmed = 0;
@@ -673,13 +695,15 @@ window.addEventListener('resize', () => { if (E.buffer) resize(); });
 window.addEventListener('beforeunload', e => { if (E.dirty && E.ng.length) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('keydown', e => {                       // PCのブラウザ用
   if (!E.buffer || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
-  if (e.code === 'Space') { e.preventDefault(); $('#btnPlay').click(); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); }
+  else if (e.code === 'Space') { e.preventDefault(); $('#btnPlay').click(); }
   else if (e.key === 'ArrowLeft') seek(now() - (e.shiftKey ? 5 : 1));
   else if (e.key === 'ArrowRight') seek(now() + (e.shiftKey ? 5 : 1));
   else if (e.key === 'n' || e.key === 'N') ngButton();
 });
 
-window.__edit = { E, P, now, seek, play, pause, buildSaved, ngButton, normalizeNG, analyse, specAt, openFiles, fmt };
+window.__edit = { H, undo, redo, E, P, now, seek, play, pause, buildSaved, ngButton, normalizeNG, analyse, specAt, openFiles, fmt };
 refreshPicked();
 checkRecent();
 })();
