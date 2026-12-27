@@ -52,6 +52,20 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px soli
 .btn.ghost{background:transparent}
 .btn.big{width:100%;min-height:62px;font-size:19px}
 .btn:disabled{opacity:.4;cursor:not-allowed}
+details.cfg{margin-top:6px;border-top:2px solid var(--line);padding-top:10px}
+details.cfg summary{cursor:pointer;font-weight:800;font-size:17px;list-style:none;display:flex;align-items:center;gap:6px;min-height:44px}
+details.cfg summary::-webkit-details-marker{display:none}
+details.cfg summary::after{content:'▾';margin-left:auto;color:var(--muted)}
+details.cfg[open] summary::after{content:'▴'}
+#cfgBadge{font-weight:400;font-size:14px;color:var(--muted)}
+.field{display:block;margin:10px 0 4px;font-weight:700;font-size:14px}
+.sendbox{margin:0 0 16px;padding:12px 14px;border-left:4px solid var(--zabuton-l);background:var(--ink-2);border-radius:0 10px 10px 0}
+.sendbox p{margin:0 0 10px;font-size:14px}
+.sendbox p.err{color:var(--rec)}
+.sendbox p.ok{color:var(--ok)}
+.sheet{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center}
+.sheet-in{width:100%;max-width:560px;background:var(--ink-2);border-top:3px solid var(--zabuton-l);border-radius:18px 18px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom));display:grid;gap:10px}
+.sheet-in h2{margin:0;font-size:20px}
 a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit;margin:0 0 14px;text-align:center}
 .btn:focus-visible,.zb:focus-visible,.ng:focus-visible,.menu:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .msg{margin:8px 0 0;font-size:14px;color:var(--muted);word-break:break-word}
@@ -224,6 +238,21 @@ audio{width:100%;margin:6px 0 14px}
       <p id="startHint" class="msg"></p>
       <p class="help">収録中は画面が点いたままになります。「戻る」操作は無効になります。アプリの音は出しません。</p>
     </section>
+
+    <details class="cfg" id="sheetCfg">
+      <summary>点数の送信先（スプレッドシート）<span id="cfgBadge"></span></summary>
+      <p class="help">収録が終わったあと、回答・点数・コメントを、Googleスプレッドシートに送れます（送る前に確認が出ます）。設定は1回だけです。</p>
+      <label class="field" for="cfgUrl">ウェブアプリのURL</label>
+      <input id="cfgUrl" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+      <label class="field" for="cfgToken">合言葉</label>
+      <input id="cfgToken" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Apps Script の TOKEN と同じ文字">
+      <div class="row">
+        <button id="cfgSave" class="btn primary">保存</button>
+        <button id="cfgTest" class="btn">接続テスト</button>
+        <button id="cfgClear" class="btn ghost">解除</button>
+      </div>
+      <p id="cfgMsg" class="msg"></p>
+    </details>
   </div>
 </main>
 
@@ -265,6 +294,10 @@ audio{width:100%;margin:6px 0 14px}
     <p id="fnMeta" class="lead"></p>
     <audio id="fnAudio" controls preload="metadata"></audio>
     <ul id="fnScores" class="scorelist"></ul>
+    <div id="sendBox" class="sendbox">
+      <p id="sendState"></p>
+      <button id="btnSend" class="btn primary big">点数をスプレッドシートに送信</button>
+    </div>
     <div class="actions">
       <button id="btnSaveAll" class="btn primary big">2ファイルを保存</button>
       <button id="btnShare" class="btn">共有する（Drive・LINEなど）</button>
@@ -279,13 +312,22 @@ audio{width:100%;margin:6px 0 14px}
   </div>
 </main>
 
+<div id="sendSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetQ">
+  <div class="sheet-in">
+    <h2 id="sheetQ">点数を送信しますか？</h2>
+    <p id="sheetSub" class="help"></p>
+    <button id="sheetYes" class="btn primary big">送信する</button>
+    <button id="sheetNo" class="btn big ghost">送信しない（テスト収録など）</button>
+  </div>
+</div>
+
 <script>
 (() => {
 'use strict';
 
 /* ================= 設定 ================= */
 const SCORE_MIN = 0, SCORE_MAX = 5;
-const APP_ID = 'ogiri-recorder/0.1';
+const APP_ID = 'ogiri-recorder/0.2';
 const KEEP_SESSIONS = 2;
 
 const SAMPLE = {
@@ -833,6 +875,7 @@ function showFinish(out) {
   });
   $('#btnShare').hidden = !navigator.share;
   show('finish');
+  renderSend(); askSend();
 }
 function download(blob, name) {
   const url = URL.createObjectURL(blob);
@@ -881,6 +924,129 @@ async function openResume() {
   } catch (e) { toast('開けませんでした：' + (e.message || e.name)); }
 }
 
+/* ================= 点数の送信（Googleスプレッドシート） ================= */
+const SHEET_URL_KEY = 'ogiri.sheet.url', SHEET_TOKEN_KEY = 'ogiri.sheet.token';
+const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
+const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) { /* 保存できない環境 */ } };
+function sheetCfg() { return { url: lsGet(SHEET_URL_KEY).trim(), token: lsGet(SHEET_TOKEN_KEY).trim() }; }
+function sheetConfigured() { const c = sheetCfg(); return !!(c.url && c.token); }
+function validSheetUrl(u) {
+  try {
+    const x = new URL(u);
+    return (x.protocol === 'https:' && (x.hostname === 'script.google.com' || x.hostname === 'script.googleusercontent.com'))
+      || x.hostname === 'localhost' || x.hostname === '127.0.0.1';          // localhost は動作テスト用
+  } catch (_) { return false; }
+}
+const oneLine = s => String(s ?? '').replace(/([A-Za-z0-9])\s*\n\s*(?=[A-Za-z0-9])|\s*\n\s*/g, (m, a) => a ? a + ' ' : '');
+function localStamp(iso) { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function scorePayload(rec) {
+  return {
+    action: 'append', token: sheetCfg().token, app: APP_ID,
+    episode: rec.episode, topic: oneLine(rec.topic), recorded_at: localStamp(rec.recorded_at),
+    rows: rec.answers.map(a => ({ id: a.id, text: oneLine(a.text), score: typeof rec.scores[a.id] === 'number' ? rec.scores[a.id] : null, comment: (rec.comments && rec.comments[a.id]) || '' })),
+  };
+}
+const sentKey = rec => `ogiri.sent.${rec.episode}.${rec.recorded_at}`;
+class SheetError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
+const SHEET_ERRORS = {
+  unauthorized: '合言葉が違います。Apps Script の TOKEN と同じ文字を登録してください。',
+  'token-not-set': 'Apps Script の TOKEN が、初期値のままです。自分の合言葉に書き換えて、再デプロイしてください。',
+  'bad-request': '送るデータが正しくありません。',
+  'unknown-action': '受け口のプログラムが古いようです。再デプロイしてください。',
+};
+function errMsg(e) {
+  if (e instanceof SheetError) return e.message;
+  if (e && e.name === 'AbortError') return '時間内に届きませんでした。電波を確認して、もう一度お試しください。';
+  if (e instanceof TypeError) return '通信できませんでした。電波・Wi-Fiを確認して、もう一度お試しください。';
+  return (e && e.message) || String(e);
+}
+async function callSheet(payload) {
+  const { url } = sheetCfg();
+  const headers = { 'Content-Type': 'text/plain;charset=utf-8' };        // 「事前確認(プリフライト)」が要らない形
+  const body = JSON.stringify(payload);
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 20000);
+  try {
+    let text;
+    try { text = await (await fetch(url, { method: 'POST', headers, body, signal: ctl.signal })).text(); }
+    catch (e) {
+      if (e.name === 'AbortError') throw e;
+      // 返事を読めなかった（通信できない／ブラウザの制限で読めない）。届いている可能性があるので、読み取りなしの形で送り直す。
+      // 受け口は「同じ回は置き換える」ので、二重にはならない
+      await fetch(url, { method: 'POST', mode: 'no-cors', headers, body, signal: ctl.signal });
+      return { opaque: true };
+    }
+    let j;
+    try { j = JSON.parse(text); } catch (_) { throw new SheetError('bad-response', '受け口から想定外の返事がありました。URLが正しいか、デプロイの「アクセスできるユーザー」が「全員」になっているか確認してください。'); }
+    if (!j.ok) throw new SheetError(j.error || 'error', SHEET_ERRORS[j.error] || ('エラー：' + j.error));
+    return j;
+  } finally { clearTimeout(tm); }
+}
+
+// --- 完了画面：送信の状態 ---
+function renderSend(kind, msg, forRec) {
+  const rec = S.out && S.out.rec; if (!rec || (forRec && forRec !== rec)) return;
+  const st = $('#sendState'), btn = $('#btnSend'), mark = lsGet(sentKey(rec));
+  st.className = ''; btn.hidden = false; btn.disabled = false;
+  if (kind === 'sending') { st.textContent = '送信中…'; btn.disabled = true; btn.textContent = '送信中…'; return; }
+  if (kind === 'error') { st.textContent = '送信できませんでした：' + msg; st.className = 'err'; btn.textContent = '再送信'; return; }
+  if (!sheetConfigured()) { st.textContent = '点数の送信先が未設定です。収録前の画面の「点数の送信先（スプレッドシート）」で登録できます。'; btn.hidden = true; return; }
+  if (mark.startsWith('sent:')) {
+    st.textContent = '✔ 送信済み（' + localStamp(mark.slice(5)) + '）' + (S.sendNote && S.sendNoteFor === rec ? '　' + S.sendNote : '');
+    st.className = 'ok'; btn.textContent = 'もう一度送信（同じ回は置き換わります）'; return;
+  }
+  st.textContent = mark === 'declined' ? '未送信（「送信しない」を選びました）' : '未送信';
+  btn.textContent = '点数をスプレッドシートに送信';
+}
+async function sendScores() {
+  if (S.sending || !S.out) return;
+  const rec = S.out.rec;
+  if (!sheetConfigured()) { renderSend(); return; }
+  S.sending = true; renderSend('sending');
+  try {
+    const r = await callSheet(scorePayload(rec));
+    lsSet(sentKey(rec), 'sent:' + new Date().toISOString());
+    S.sendNoteFor = rec;
+    S.sendNote = r.opaque ? '（結果を画面で確認できません。スプレッドシートで確認してください）'
+      : r.replaced ? `（${r.written}行。以前の第${rec.episode}回の${r.replaced}行を置き換えました）` : `（${r.written}行）`;
+    renderSend('done', '', rec); toast('点数を送信しました');
+  } catch (e) { renderSend('error', errMsg(e), rec); }
+  finally { S.sending = false; }
+}
+// --- 収録が終わったとき：送るか聞く（テスト収録などを反映させないため） ---
+function askSend() {
+  const rec = S.out && S.out.rec;
+  if (!rec || !sheetConfigured() || lsGet(sentKey(rec))) return;            // 未設定／回答済みなら聞かない
+  $('#sheetSub').textContent = `第${rec.episode}回「${oneLine(rec.topic)}」の回答${rec.answers.length}件と点数を、スプレッドシートに追記します。`;
+  $('#sendSheet').hidden = false; $('#sheetYes').focus();
+}
+function declineSend() {
+  $('#sendSheet').hidden = true;
+  if (S.out) { lsSet(sentKey(S.out.rec), 'declined'); renderSend(); }
+  toast('送信しませんでした（あとで、送信ボタンから送れます）');
+}
+// --- 設定 ---
+function cfgBadge() { $('#cfgBadge').textContent = sheetConfigured() ? '（設定済み）' : '（未設定）'; }
+function readCfg() {
+  const url = $('#cfgUrl').value.trim(), token = $('#cfgToken').value.trim(), msg = $('#cfgMsg');
+  if (!url || !token) { setMsg(msg, 'URLと合言葉の両方を入力してください。', 'err'); return null; }
+  if (!validSheetUrl(url)) { setMsg(msg, 'URLは https://script.google.com/macros/s/…/exec の形です。コピーしたURLを、そのまま貼り付けてください。', 'err'); return null; }
+  return { url, token };
+}
+function saveCfg() {
+  const c = readCfg(); if (!c) return false;
+  lsSet(SHEET_URL_KEY, c.url); lsSet(SHEET_TOKEN_KEY, c.token); cfgBadge();
+  setMsg($('#cfgMsg'), '保存しました。「接続テスト」で、つながるか確認できます。', 'ok'); return true;
+}
+async function testCfg() {
+  if (!saveCfg()) return;
+  const msg = $('#cfgMsg'); setMsg(msg, '接続を確認中…', '');
+  try {
+    const r = await callSheet({ action: 'ping', token: sheetCfg().token, app: APP_ID });
+    setMsg(msg, r.opaque ? '送信しましたが、返事を画面で読めませんでした。スプレッドシートに「履歴」シートができていれば成功です。'
+      : `接続できました。シート「${r.sheet}」（記録 ${r.rows}行）`, 'ok');
+  } catch (e) { setMsg(msg, errMsg(e), 'err'); }
+}
+
 /* ================= イベント結線 ================= */
 $('#alertX').addEventListener('click', () => { $('#alert').hidden = true; });
 $('#btnParse').addEventListener('click', () => loadFromText($('#jsonIn').value));
@@ -914,6 +1080,13 @@ $('#comment').addEventListener('input', e => {
 });
 $('#comment').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
 
+$('#btnSend').addEventListener('click', sendScores);
+$('#sheetYes').addEventListener('click', () => { $('#sendSheet').hidden = true; sendScores(); });
+$('#sheetNo').addEventListener('click', declineSend);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sendSheet').hidden) declineSend(); });
+$('#cfgSave').addEventListener('click', saveCfg);
+$('#cfgTest').addEventListener('click', testCfg);
+$('#cfgClear').addEventListener('click', () => { lsSet(SHEET_URL_KEY, null); lsSet(SHEET_TOKEN_KEY, null); $('#cfgUrl').value = ''; $('#cfgToken').value = ''; cfgBadge(); setMsg($('#cfgMsg'), '設定を解除しました。', ''); });
 $('#btnSaveAll').addEventListener('click', saveAll);
 $('#btnSaveAudio').addEventListener('click', () => download(S.out.audioBlob, S.out.audioName));
 $('#btnSaveJson').addEventListener('click', () => download(S.out.jsonBlob, S.out.jsonName));
@@ -939,10 +1112,11 @@ document.addEventListener('visibilitychange', () => {
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!$('#rec').hidden) fitSoon(); });
 
 // 開発・テスト用に最小限の内部状態を公開（収録データの形式確認など）
-window.__ogiri = { S, normalizeEpisode, extractJson, makeOutputs };
+window.__ogiri = { S, normalizeEpisode, extractJson, makeOutputs, sendScores, scorePayload, sheetCfg, askSend, showFinish };
 
 try { if (localStorage.getItem('ogiri.repeatTopic') === '0') $('#repeatTopic').checked = false; } catch (_) {}
 if (!navigator.mediaDevices?.getUserMedia) setMsg($('#micMsg'), insecureText(), 'err');
+$('#cfgUrl').value = sheetCfg().url; $('#cfgToken').value = sheetCfg().token; cfgBadge();
 updateStart();
 checkResume();
 })();
