@@ -40,6 +40,10 @@ h1{font-size:26px;font-weight:900;margin:0 0 4px}
 .step{padding:16px 0;border-top:2px solid var(--line)}
 .step h2{font-size:17px;margin:0 0 8px;font-weight:800}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bar{height:6px;border-radius:3px;background:var(--ink-3);overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;width:35%;background:var(--zabuton-l);border-radius:3px;animation:slide 1.1s ease-in-out infinite}
+@keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}
 .file-ok{color:var(--ok)}
 .file-no{color:var(--muted)}
 
@@ -116,12 +120,14 @@ h1{font-size:26px;font-weight:900;margin:0 0 4px}
 
     <section class="step">
       <h2>ファイルを選ぶ</h2>
-      <p class="help">「recording.json」と、録音ファイル（.webm など）の<b>2つ</b>を選びます。まとめて選べます。</p>
+      <p class="help">「recording.json」と、録音ファイル（.webm など）の<b>2つ</b>を選びます。</p>
+      <p class="help">ファイル選択画面で、1つ目を長押し → もう1つをタップ → 「開く」を押すと、<b>2つ同時に</b>選べます。1つずつ選ぶ場合は、もう一度「ファイルを選ぶ」を押します。</p>
       <button id="btnPick" class="btn primary big">ファイルを選ぶ</button>
       <input id="fileIn" type="file" multiple accept=".json,application/json,audio/*,.webm,.m4a,.ogg,.mp4,.wav" hidden>
       <p id="fJson" class="msg file-no">recording.json：未選択</p>
       <p id="fAudio" class="msg file-no">録音ファイル：未選択</p>
       <p id="loadMsg" class="msg"></p>
+      <div id="loadBar" class="bar" hidden role="progressbar" aria-label="読み込み中"><i></i></div>
     </section>
   </div>
 </main>
@@ -233,6 +239,14 @@ function normalizeNG(list) {
 }
 
 /* ================= 読み込み ================= */
+let busy = false;
+function setBusy(on, msg) {
+  busy = on;
+  $('#btnPick').disabled = on; $('#btnRecent').disabled = on; $('#fileIn').disabled = on;
+  $('#btnPick').textContent = on ? '読み込み中…（お待ちください）' : 'ファイルを選ぶ';
+  $('#loadBar').hidden = !on;
+  if (on) setMsg($('#loadMsg'), msg || '読み込み中…（長い収録は数秒かかります）', '');
+}
 const picked = { json: null, audio: null };
 function refreshPicked() {
   const j = picked.json, a = picked.audio;
@@ -241,6 +255,7 @@ function refreshPicked() {
   f2.textContent = '録音ファイル：' + (a ? '✔ ' + a.name : '未選択'); f2.className = 'msg ' + (a ? 'file-ok' : 'file-no');
 }
 function onFiles(files) {
+  if (busy) return;
   for (const f of files) {
     if (/\.json$/i.test(f.name) || f.type === 'application/json') picked.json = f;
     else if (/^audio\//.test(f.type) || /\.(webm|m4a|ogg|mp4|wav|opus|mp3|aac)$/i.test(f.name)) picked.audio = f;
@@ -250,19 +265,25 @@ function onFiles(files) {
   else setMsg($('#loadMsg'), '残りのファイルも選んでください（もう一度「ファイルを選ぶ」）', '');
 }
 async function openFiles(jf, af) {
-  setMsg($('#loadMsg'), '読み込み中…', '');
+  if (busy) return;
+  setBusy(true);
   try {
     const rec = JSON.parse(await jf.text());
     validateRec(rec);
     if (rec.audio && rec.audio.file && rec.audio.file !== af.name) toast('音声ファイル名が記録と違います（' + rec.audio.file + '）。そのまま続けます');
     await start(rec, af, af.name, false);
   } catch (e) { setMsg($('#loadMsg'), errText(e), 'err'); }
+  finally { setBusy(false, ''); }
 }
 function validateRec(rec) {
   if (!rec || !Array.isArray(rec.events) || !Array.isArray(rec.answers)) throw new Error('recording.json の形式が違います（events / answers がありません）。');
   if (!rec.events.some(e => e.type === 'show_topic' || e.type === 'show_answer')) throw new Error('お題・回答の切り替え記録がありません。');
 }
-function errText(e) { return e instanceof SyntaxError ? 'JSONとして読めません。recording.json を選んでください。' : (e.message || String(e)); }
+function errText(e) {
+  if (e instanceof SyntaxError) return 'JSONとして読めません。recording.json を選んでください。';
+  if (e && (e.name === 'EncodingError' || /decode/i.test(e.message || ''))) return '録音ファイルを読み込めませんでした。録音ファイル（.webm など）を選んでください。';
+  return (e && e.message) || String(e);
+}
 
 async function decodeAudio(blob) {
   const ab = await blob.arrayBuffer();
@@ -287,7 +308,6 @@ function makePeaks(buf) {
   return { mn, mx, B, N, sr: buf.sampleRate, gain: Math.min(20, 0.92 / max) };
 }
 async function start(rec, audioBlob, audioName, fromSession) {
-  setMsg($('#loadMsg'), '音声を読み込み中…（長い収録は数秒かかります）', '');
   const { ctx, buffer } = await decodeAudio(audioBlob);
   stopAudio(); if (P.ctx && P.ctx !== ctx) { try { P.ctx.close(); } catch (_) {} }
   P.ctx = ctx; E.buffer = buffer; E.dur = buffer.duration; E.peaks = makePeaks(buffer);
@@ -304,10 +324,10 @@ async function start(rec, audioBlob, audioName, fromSession) {
   P.offset = clamp(E.tStart, 0, E.dur); P.playing = false; P.stopAt = null;
   E.span = 20; E.skip = false; E.rate = 1; $('#chkSkip').checked = false; $('#btnSpeed').textContent = '1×';
   $('#tTotal').textContent = '/ ' + fmt(E.dur, 0);
+  setMsg($('#loadMsg'), '', '');
   show('edit');
   { let c = window.innerHeight < 720; try { const v = localStorage.getItem('ogiri.edit.compact'); if (v != null) c = v === '1'; } catch (_) {} setCompact(c); }
   renderAll(); updateUndoUI(); resize(); lastKey = null; updatePreview(); draw();
-  setMsg($('#loadMsg'), '');
 }
 
 /* ================= 再生（デコード済みの音を、任意位置から鳴らす） ================= */
@@ -639,7 +659,8 @@ function recFromSession(s) {   // index.html の makeOutputs と同じ形式
     recovered };
 }
 async function openLatest() {
-  setMsg($('#loadMsg'), '読み込み中…', '');
+  if (busy) return;
+  setBusy(true);
   try {
     const s = await latestSession(); if (!s) throw new Error('この端末に収録データがありません。');
     const chunks = await sessionChunks(s.id); if (!chunks.length) throw new Error('音声データが見つかりません。');
@@ -647,6 +668,7 @@ async function openLatest() {
     const blob = new Blob(chunks.map(c => c.blob), { type: (s.mime || 'audio/webm').split(';')[0] });
     await start(rec, blob, rec.audio.file, true);
   } catch (e) { setMsg($('#loadMsg'), errText(e), 'err'); }
+  finally { setBusy(false, ''); }
 }
 async function checkRecent() {
   try {
@@ -659,7 +681,7 @@ async function checkRecent() {
 }
 
 /* ================= イベント結線 ================= */
-$('#btnPick').addEventListener('click', () => $('#fileIn').click());
+$('#btnPick').addEventListener('click', () => { if (!busy) $('#fileIn').click(); });
 $('#fileIn').addEventListener('change', e => { onFiles([...e.target.files]); e.target.value = ''; });
 $('#btnRecent').addEventListener('click', openLatest);
 $('#btnPlay').addEventListener('click', () => { if (P.playing) pause(); else { P.cutPreview = false; play(); } });
@@ -703,7 +725,7 @@ document.addEventListener('keydown', e => {                       // PCのブラ
   else if (e.key === 'n' || e.key === 'N') ngButton();
 });
 
-window.__edit = { H, undo, redo, E, P, now, seek, play, pause, buildSaved, ngButton, normalizeNG, analyse, specAt, openFiles, fmt };
+window.__edit = { setBusy, H, undo, redo, E, P, now, seek, play, pause, buildSaved, ngButton, normalizeNG, analyse, specAt, openFiles, fmt };
 refreshPicked();
 checkRecent();
 })();
